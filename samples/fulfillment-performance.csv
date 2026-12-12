@@ -1,0 +1,9 @@
+Date,Warehouse,Shipments,On-time Deliveries,Avg Transit Days
+2025-09-01,North,218,201,2.7
+2025-09-01,South,193,177,3.1
+2025-10-01,North,252,236,2.5
+2025-10-01,South,209,192,2.9
+2025-11-01,North,276,261,2.4
+2025-11-01,South,226,206,3.0
+2025-12-01,North,307,294,2.3
+2025-12-01,South,248,231,2.8

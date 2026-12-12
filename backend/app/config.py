@@ -1,0 +1,55 @@
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    app_env: str = "local"
+    database_url: str = "sqlite:///./bizmind.db"
+    frontend_url: str = "http://localhost:3000"
+    local_storage: Path = Path(".private")
+    redis_url: str = ""
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    max_upload_bytes: int = 10 * 1024 * 1024
+    max_rows: int = 100_000
+    max_columns: int = 150
+
+    @property
+    def production(self):
+        return self.app_env != "local"
+
+    @model_validator(mode="after")
+    def validate_services(self):
+        self.frontend_url = self.frontend_url.rstrip("/")
+        origin = urlsplit(self.frontend_url)
+        if origin.scheme not in {"http", "https"} or not origin.hostname or origin.path or origin.query or origin.fragment:
+            raise ValueError("FRONTEND_URL must be a single origin")
+        if self.database_url.startswith(("postgres://", "postgresql://")):
+            self.database_url = "postgresql+psycopg://" + self.database_url.split("://", 1)[1]
+        if self.production and not (
+            self.database_url.startswith("postgresql+psycopg://")
+            and self.s3_bucket and self.redis_url and self.smtp_host and self.smtp_from
+            and origin.scheme == "https"
+        ):
+            raise ValueError("Production requires PostgreSQL, private S3, Redis, SMTP and an HTTPS frontend")
+        if self.llm_model and not (self.llm_base_url.startswith("https://") and self.llm_api_key):
+            raise ValueError("An LLM model requires an HTTPS API base URL and API key")
+        return self
+
+
+@lru_cache
+def get_settings():
+    return Settings()

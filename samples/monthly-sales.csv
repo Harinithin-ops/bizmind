@@ -1,0 +1,13 @@
+Date,Revenue,Expenses,Order_ID,Customer_ID,Product,Category,Region,Currency,Notes
+2025-01-01,72400,43100,O001,C001,Core plan,Subscriptions,North,INR,Reconciled
+2025-02-01,78700,46500,O002,C002,Plus plan,Subscriptions,South,INR,Reconciled
+2025-03-01,75100,44700,O003,C001,Core plan,Subscriptions,North,INR,Reconciled
+2025-04-01,94600,52600,O004,C003,Services,Professional services,West,INR,Reconciled
+2025-05-01,88700,51000,O005,C002,Plus plan,Subscriptions,South,INR,Reconciled
+2025-06-01,104100,56200,O006,C004,Core plan,Subscriptions,North,INR,Reconciled
+2025-07-01,99200,54400,O007,C003,Services,Professional services,West,INR,Reconciled
+2025-08-01,112800,58800,O008,C005,Plus plan,Subscriptions,South,INR,Reconciled
+2025-09-01,108500,61200,O009,C004,Core plan,Subscriptions,North,INR,Reconciled
+2025-10-01,126100,65700,O010,C006,Services,Professional services,West,INR,Reconciled
+2025-11-01,118000,62900,O011,C005,Plus plan,Subscriptions,South,INR,Reconciled
+2025-12-01,132600,73400,O012,C006,Services,Professional services,West,INR,

@@ -1,0 +1,7 @@
+Date,SKU,Category,Stock,Reorder Level
+2025-12-31,ACC-100,Accessories,82,25
+2025-12-31,ACC-200,Accessories,14,20
+2025-12-31,COMP-100,Components,117,60
+2025-12-31,COMP-200,Components,25,35
+2025-12-31,PKG-100,Packaging,146,80
+2025-12-31,PKG-200,Packaging,66,40
