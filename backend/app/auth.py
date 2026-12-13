@@ -20,7 +20,7 @@ from .db import Audit, Company, Member, Token, User, get_db, utcnow
 settings = get_settings()
 PASSWORDS = PasswordHasher()
 DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
-COOKIE = "bizmind_session"
+COOKIE = "__Host-bizmind_session" if settings.production else "bizmind_session"
 LIFETIMES = {"session": timedelta(hours=12), "verify": timedelta(hours=24),
              "reset": timedelta(hours=1), "invite": timedelta(days=3)}
 
@@ -48,7 +48,7 @@ def token_user(db, secret, purpose, consume=False):
 
 def email_link(address, action, key):
     titles = {"verify": "Verify your BizMind email", "reset": "Reset your BizMind password", "invite": "Join your BizMind workspace"}
-    link = settings.frontend_url + "/?" + urlencode({"action": action, "token": key})
+    link = settings.frontend_url + "/#" + urlencode({"action": action, "token": key})
     if not settings.smtp_host:
         storage.put(f"outbox/{secrets.token_hex(16)}.txt", f"To: {address}\n{titles[action]}\n\n{link}\n".encode())
         return
@@ -75,6 +75,10 @@ def check_password(user, password):
 def session_cookie(response: Response, secret):
     response.set_cookie(COOKIE, secret, max_age=int(LIFETIMES["session"].total_seconds()), httponly=True,
                         secure=settings.production, samesite="lax", path="/")
+
+
+def clear_session_cookie(response: Response):
+    response.delete_cookie(COOKIE, path="/", httponly=True, secure=settings.production, samesite="lax")
 
 
 @dataclass(frozen=True)

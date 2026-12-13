@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ArrowRight, Building2, LockKeyhole, UploadCloud } from "lucide-react";
 import { FormEvent, useState } from "react";
-import { api, json } from "@/lib/api";
+import { api, json, workspaceApiAvailable } from "@/lib/api";
 import { Button } from "./ui/button";
 
 export type AccessMode = "login"|"register"|"forgot"|"resend"|"verify"|"reset"|"invite"|"document";
@@ -77,9 +77,10 @@ export function Access({mode,token,onMode,onClose,onLogin}:{mode:AccessMode;toke
     <section className={`card auth-card ${mode==="register"?"auth-wide":""}`}>
       <span className="auth-emblem">{mode==="register"?<Building2 size={23}/>:<LockKeyhole size={23}/>}</span>
       <h1>{heading}</h1><p className="muted">{description}</p>
+      {!workspaceApiAvailable&&<p className="loading-line" role="status">This deployment runs the sample workspace. Company accounts and uploads become available when the workspace API is connected.</p>}
       {error && <div className="error-box" role="alert">{error}</div>}
       {info && <div className="success-box" role="status">{info}</div>}
-      {!info && <form onSubmit={handle} className="access-form">
+      {!info && workspaceApiAvailable && <form onSubmit={handle} className="access-form">
         {mode==="register" ? <div className="form-grid">{companyFields.map(([key,label,type])=><label key={key}>{label}
           <input name={key} type={type} min={type==="number"?1:undefined} required={key!=="registration_number"}/></label>)}
           <label>Business domain<select name="industry" required value={businessDomain} onChange={event=>setBusinessDomain(event.target.value)}>

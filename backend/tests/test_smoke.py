@@ -100,6 +100,17 @@ class IngestionTests(unittest.TestCase):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_auth_body_limits_and_validation_privacy(self):
+        with TestClient(app, headers=ORIGIN) as client:
+            value = "x" * (70 * 1024)
+            endpoint = "/api/auth/login"
+            self.ok(client.post(endpoint, json={"email": "owner@example.com", "password": value}), 413)
+            chunks = iter((b'{"email":"owner@example.com","password":"', value.encode(), b'"}'))
+            self.ok(client.post(endpoint, content=chunks, headers={"Content-Type": "application/json"}), 413)
+            invalid_password = "Private-Input-" * 12
+            response = client.post(endpoint, json={"email": "owner@example.com", "password": invalid_password})
+            self.ok(response, 422)
+            self.assertNotIn(invalid_password, response.text)
     @classmethod
     def setUpClass(cls):
         ini = Path(__file__).resolve().parents[1] / "alembic.ini"
@@ -123,7 +134,9 @@ class WorkspaceTests(unittest.TestCase):
         outbox = Path(TEMP.name) / "private" / "outbox"
         files = sorted(outbox.glob("*.txt"), key=lambda file: file.stat().st_mtime_ns, reverse=True)
         text = next(file.read_text(encoding="utf-8") for file in files if file.read_text(encoding="utf-8").startswith(f"To: {email}\n"))
-        return parse_qs(urlsplit(text.strip().splitlines()[-1]).query)["token"][0]
+        link = urlsplit(text.strip().splitlines()[-1])
+        self.assertEqual(link.query, "")
+        return parse_qs(link.fragment)["token"][0]
 
     def login(self, client, email, password=PASSWORD):
         return client.post("/api/auth/login", json={"email": email, "password": password})

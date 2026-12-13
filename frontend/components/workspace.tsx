@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, CalendarDays, ChartNoAxesCombined, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Database, FileText, LayoutDashboard, LogIn, Menu, Plus, Send, Settings, Sparkles, TrendingUp, UploadCloud, Wallet, X } from "lucide-react";
-import { api, Analytics, ApiError, asDate, blankFilters, Category, ChatMessage, Dataset, Filters, format, json, Notice, Person, Report, Version } from "@/lib/api";
+import { api, Analytics, ApiError, asDate, blankFilters, Category, ChatMessage, Dataset, Filters, format, json, Notice, Person, Report, Version, workspaceApiAvailable } from "@/lib/api";
 import { demoAnalytics, demoCategories, demoDatasets, demoNotices } from "@/lib/demo";
 import { Access, AccessMode, Brand } from "./access";
 import { Empty, ForecastChart, GroupChart, Metrics, QualityCard, TrendChart } from "./charts";
@@ -250,18 +250,20 @@ export function Workspace() {
   },[]);
   useEffect(()=>{
     const params=new URLSearchParams(window.location.search);
-    const action=params.get("action");
-    const secret=params.get("token");
+    const fragment=new URLSearchParams(window.location.hash.slice(1));
+    const action=fragment.get("action")||params.get("action");
+    const secret=fragment.get("token")||params.get("token");
     if(secret&&["verify","reset","invite"].includes(action||"")){
       setToken(secret);setAccess(action as AccessMode);
-      window.history.replaceState(null,"",window.location.pathname+window.location.hash);
+      const section=fragment.has("token")?"":window.location.hash;
+      window.history.replaceState(null,"",window.location.pathname+section);
     }else if(action==="login"||action==="register"){
       setAccess(action);
       window.history.replaceState(null,"",window.location.pathname+window.location.hash);
     }
     const sync=()=>{const hash=window.location.hash.slice(1);if(pages.some(item=>item.id===hash))setPage(hash as Page);else setPage("overview");};
     sync();window.addEventListener("hashchange",sync);
-    void refreshPerson().catch(error=>{if(error instanceof ApiError&&![401,403].includes(error.status))setFeedback({message:error.message,error:true});});
+    if(workspaceApiAvailable)void refreshPerson().catch(error=>{if(error instanceof ApiError&&![401,403].includes(error.status))setFeedback({message:error.message,error:true});});
     return()=>window.removeEventListener("hashchange",sync);
   },[refreshPerson]);
   useEffect(()=>{

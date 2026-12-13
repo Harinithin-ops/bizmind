@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import storage
-from .auth import (COOKIE, PASSWORDS, Identity, audit, check_password, email_link, identity,
+from .auth import (COOKIE, PASSWORDS, Identity, audit, check_password, clear_session_cookie, email_link, identity,
                    issue, manage, platform, session_cookie, token_user, workspace)
 from .db import Audit, Company, CompanyDocument, Dataset, Member, Notification, Report, Token, User, Version, get_db
 from .http import commit, download, file_data
@@ -129,7 +129,7 @@ def login(payload: Login, response: Response, request: Request, db: Db):
 def logout(request: Request, response: Response, db: Db):
     token_user(db, request.cookies.get(COOKIE), "session", consume=True)
     db.commit()
-    response.delete_cookie(COOKIE, path="/", httponly=True)
+    clear_session_cookie(response)
 
 
 @router.get("/auth/me")

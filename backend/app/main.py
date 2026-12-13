@@ -2,11 +2,13 @@ from collections import defaultdict
 from threading import Lock
 from time import monotonic
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis import Redis
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 from .accounts import router as accounts
 from .config import get_settings
@@ -25,6 +27,48 @@ lock = Lock()
 AUTH_LIMITS = {"login": 15, "register": 5, "forgot": 10, "resend": 10,
                "verification-document": 6, "verify": 20, "reset": 20, "invite": 20}
 INCREMENT = "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], 600) end; return n"
+BODY_LIMIT_MESSAGE = "Request exceeds the upload limit."
+
+
+class RequestBodyLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PATCH", "PUT", "DELETE"}:
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"].rstrip("/")
+        if path == "/api/datasets/upload":
+            limit = 5 * settings.max_upload_bytes + 128 * 1024
+        elif path in {"/api/auth/register", "/api/auth/verification-document"}:
+            limit = settings.max_upload_bytes + 128 * 1024
+        else:
+            limit = 64 * 1024
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length and (not length.isdigit() or len(length) > 20 or int(length) > limit):
+            await JSONResponse({"detail": BODY_LIMIT_MESSAGE}, status_code=413)(scope, receive, send)
+            return
+        size = 0
+
+        async def bounded_receive():
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > limit:
+                    raise HTTPException(413, BODY_LIMIT_MESSAGE)
+            return message
+
+        await self.app(scope, bounded_receive, send)
+
+
+app.add_middleware(RequestBodyLimit)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request, error):
+    return JSONResponse({"detail": [{"loc": item["loc"], "msg": item["msg"]} for item in error.errors()]}, status_code=422)
 
 
 def limited(key, limit):
@@ -49,10 +93,8 @@ async def request_security(request: Request, call_next):
     if request.method in {"POST", "PATCH", "PUT", "DELETE"}:
         if request.headers.get("origin") != settings.frontend_url:
             return JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
-        action = request.url.path.removeprefix("/api/auth/")
+        action = request.url.path.rstrip("/").removeprefix("/api/auth/")
         if action in AUTH_LIMITS:
-            from starlette.concurrency import run_in_threadpool
-
             client = request.client.host if request.client else "unknown"
             try:
                 exceeded = await run_in_threadpool(limited, f"{action}:{client}", AUTH_LIMITS[action])
@@ -60,14 +102,13 @@ async def request_security(request: Request, call_next):
                 return JSONResponse({"detail": "Authentication is temporarily unavailable."}, status_code=503)
             if exceeded:
                 return JSONResponse({"detail": "Too many attempts. Try again in ten minutes."}, status_code=429)
-        declared_size = request.headers.get("content-length")
-        if declared_size and declared_size.isdigit() and int(declared_size) > (5 * settings.max_upload_bytes + 128 * 1024):
-            return JSONResponse({"detail": "Request exceeds the upload limit."}, status_code=413)
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        if settings.production:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
 
 
