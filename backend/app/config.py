@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
     app_env: str = "local"
     database_url: str = "sqlite:///./bizmind.db"
     frontend_url: str = "http://localhost:3000"
@@ -39,6 +39,8 @@ class Settings(BaseSettings):
             raise ValueError("FRONTEND_URL must be a single origin")
         if self.database_url.startswith(("postgres://", "postgresql://")):
             self.database_url = "postgresql+psycopg://" + self.database_url.split("://", 1)[1]
+        if bool(self.smtp_host) != bool(self.smtp_from):
+            raise ValueError("Set both SMTP_HOST and SMTP_FROM to enable email delivery.")
         if self.production and not (
             self.database_url.startswith("postgresql+psycopg://")
             and self.s3_bucket and self.redis_url and self.smtp_host and self.smtp_from

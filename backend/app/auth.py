@@ -23,6 +23,16 @@ DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
 COOKIE = "__Host-bizmind_session" if settings.production else "bizmind_session"
 LIFETIMES = {"session": timedelta(hours=12), "verify": timedelta(hours=24),
              "reset": timedelta(hours=1), "invite": timedelta(days=3)}
+LOCAL_OUTBOX_NOTICE = (
+    "Email delivery is disabled in this local workspace. "
+    "The link is saved in the local outbox (backend/.private/outbox by default)."
+)
+
+
+def delivery_message(email_message, local_prefix=""):
+    if settings.smtp_host:
+        return email_message
+    return f"{local_prefix}{LOCAL_OUTBOX_NOTICE}"
 
 
 def digest(value):

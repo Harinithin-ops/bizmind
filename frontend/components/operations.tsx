@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowDownToLine, ArrowUpRight, Bell, FileSpreadsheet, Link2, Pencil, Plus, RotateCw, ShieldCheck, UploadCloud, X } from "lucide-react";
-import { api, asDate, Category, Company, Dataset, fileHref, Filters, format, json, Member, Notice, Person, Relation, Relations, Report, Version } from "@/lib/api";
+import { api, asDate, Category, Company, Dataset, fileHref, Filters, format, healthHref, json, Member, Notice, Person, Relation, Relations, Report, Version } from "@/lib/api";
 import { Button } from "./ui/button";
 import { Empty, QualityCard } from "./charts";
 import { Brand } from "./access";
@@ -15,19 +15,23 @@ export function Status({value}:{value:string}) {
   return <span className={`status status-${value}`}><i/>{statusText(value)}</span>;
 }
 export function FileMark() {return <span className="file-mark"><FileSpreadsheet size={19} strokeWidth={1.75}/></span>;}
-export function DatasetTable({datasets,categories,onSelect,detailed=false}:{datasets:Dataset[];categories:Category[];onSelect:(id:string)=>void;detailed?:boolean}) {
+export function DatasetTable({datasets,categories,onSelect,selectedId,detailed=false}:{datasets:Dataset[];categories:Category[];onSelect:(id:string)=>void;selectedId?:string;detailed?:boolean}) {
   const [sort,setSort] = useState<"date"|"name">("date");
   const [query,setQuery] = useState("");
-  const rows = datasets.filter(d=>d.name.toLowerCase().includes(query.toLowerCase()) || d.versions.some(v=>v.filename.toLowerCase().includes(query.toLowerCase())))
-    .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):b.created_at.localeCompare(a.created_at));
+  const [status,setStatus] = useState("");
+  const term=query.trim().toLowerCase();
+  const rows = datasets.filter(d=>(!status||(d.versions[0]?.status||"queued")===status)
+    && (d.name.toLowerCase().includes(term) || d.versions.some(v=>v.filename.toLowerCase().includes(term))))
+    .sort((a,b)=>sort==="name"?a.name.localeCompare(b.name):(b.versions[0]?.created_at||b.created_at).localeCompare(a.versions[0]?.created_at||a.created_at));
   if (!datasets.length) return <Empty title="No datasets yet" message="Upload a CSV or Excel file to start analyzing your business." />;
-  return <>{detailed && <div className="table-filters"><input aria-label="Search datasets" placeholder="Search datasets…" value={query} onChange={e=>setQuery(e.target.value)}/>
-    <label>Sort by<select value={sort} onChange={e=>setSort(e.target.value as typeof sort)}><option value="date">Latest upload</option><option value="name">Name</option></select></label></div>}
+  return <>{detailed && <div className="table-filters"><input type="search" aria-label="Search datasets" placeholder="Search datasets…" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <div className="action-row"><label>Status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All</option><option value="ready">Ready</option><option value="queued">Queued</option><option value="failed">Failed</option></select></label>
+    <label>Sort by<select value={sort} onChange={e=>setSort(e.target.value as typeof sort)}><option value="date">Latest upload</option><option value="name">Name</option></select></label></div></div>}
     {rows.length?<div className="table-scroll"><table className="data-table"><thead><tr><th>Dataset</th><th>Category</th><th>Records</th><th>Uploaded</th><th>Status</th><th><span className="sr-only">Open dataset</span></th></tr></thead>
-      <tbody>{rows.slice(0,detailed?rows.length:4).map(d=>{const v=d.versions[0];return <tr key={d.id}><td><button className="file-title" onClick={()=>onSelect(v?.id||"")}><FileMark/><span><strong>{d.name}</strong><small>{v?.filename || "No file"}</small></span></button></td>
+      <tbody>{rows.slice(0,detailed?rows.length:4).map(d=>{const v=d.versions[0];return <tr key={d.id} className={selectedId===d.id?"dataset-selected":undefined}><td><button className="file-title" aria-current={selectedId===d.id?"true":undefined} onClick={()=>onSelect(v?.id||"")}><FileMark/><span><strong>{d.name}</strong><small>{v?.filename || "No file"}</small></span></button></td>
       <td>{categories.find(c=>c.id===d.category_id)?.name || "Uncategorized"}</td><td>{format(v?.quality.processed)}</td><td>{asDate(v?.created_at||d.created_at)}</td><td><Status value={v?.status||"queued"}/></td>
       <td><button title={`Open ${d.name}`} aria-label={`Open ${d.name}`} className="icon-button" onClick={()=>onSelect(v?.id||"")}><ArrowUpRight size={17}/></button></td></tr>;})}</tbody></table></div>
-      : <Empty title="No matching datasets" message="Try a different search term."/>}</>;
+      : <Empty title="No matching datasets" message="Change the search or status filter."><Button variant="outline" onClick={()=>{setQuery("");setStatus("");}}>Clear filters</Button></Empty>}</>;
 }
 
 export function UploadForm({datasets,categories,target,busy,onSubmit}:{datasets:Dataset[];categories:Category[];target?:string;busy:boolean;onSubmit:(form:FormData)=>Promise<boolean>}) {
@@ -37,7 +41,7 @@ export function UploadForm({datasets,categories,target,busy,onSubmit}:{datasets:
   const [drag,setDrag] = useState(false);
   function select(next:File[]) {
     setError("");
-    if(next.length>(selected?1:5) || next.some(file=>file.size>10*1024*1024||!/\.(csv|xls|xlsx)$/i.test(file.name))){
+    if(next.length>(selected?1:5) || next.some(file=>!file.size||file.size>10*1024*1024||!/\.(csv|xls|xlsx)$/i.test(file.name))){
       setError(selected?"Choose one CSV or Excel file up to 10 MB.":"Choose up to five CSV or Excel files, each up to 10 MB.");return;
     }
     setFiles(next);
@@ -56,11 +60,12 @@ export function UploadForm({datasets,categories,target,busy,onSubmit}:{datasets:
     <label className={`dropzone ${drag?"drag":""}`} onDragOver={e=>{e.preventDefault();setDrag(true);}} onDragLeave={()=>setDrag(false)}
       onDrop={e=>{e.preventDefault();setDrag(false);select(Array.from(e.dataTransfer.files));}}>
       <UploadCloud size={26}/><strong>Choose files or drag and drop</strong><span>CSV, XLS or XLSX · up to 10 MB each</span>
-      <input aria-label="Select dataset files" type="file" accept=".csv,.xls,.xlsx" multiple={!selected} onChange={e=>select(Array.from(e.target.files||[]))}/>
+      <input aria-label="Select dataset files" type="file" accept=".csv,.xls,.xlsx" multiple={!selected} onChange={e=>{select(Array.from(e.target.files||[]));e.target.value="";}}/>
     </label>
-    {!!files.length && <div className="selected-files">{files.map((file,i)=><span key={`${file.name}-${i}`}>{file.name}</span>)}</div>}
+    {!!files.length && <div className="selected-files">{files.map((file,i)=><button type="button" aria-label={`Remove ${file.name}`} key={`${file.name}-${i}`}
+      onClick={()=>setFiles(current=>current.filter((_,index)=>index!==i))}>{file.name}<X size={13}/></button>)}</div>}
     {error && <div className="error-box" role="alert">{error}</div>}
-    <Button type="submit" disabled={busy}><UploadCloud size={17}/>{busy?"Uploading…":"Upload and process"}</Button>
+    <Button type="submit" disabled={busy||!files.length}><UploadCloud size={17}/>{busy?"Uploading…":"Upload and process"}</Button>
   </form>;
 }
 
@@ -70,7 +75,7 @@ export function DatasetDetails({dataset,version,categories,roles,editable,busy,r
   async function operation(fn:()=>Promise<unknown>,message:string,close:()=>void) {
     if(await run(async()=>{await fn();await refresh();},message)) close();
   }
-  return <section className="card section-card"><div className="panel-head"><div><h2>{dataset.name}</h2><p>{dataset.description||version.filename}</p></div><Status value={version.status}/></div>
+  return <section className="card section-card" id="dataset-details" tabIndex={-1}><div className="panel-head"><div><h2>{dataset.name}</h2><p>{dataset.description||version.filename}</p></div><Status value={version.status}/></div>
     <div className="action-row">
       {editable && <><Button variant="outline" onClick={()=>setEdit(!edit)}><Pencil size={15}/> Edit details</Button>
       <Button variant="outline" onClick={onUpload}><UploadCloud size={15}/> Upload version</Button>
@@ -176,6 +181,7 @@ export function SettingsPanel({person,busy,run,refresh}:{person:Person;busy:bool
   const manage=person.role==="owner"||person.role==="company_admin";
   const load=()=>api<Member[]>("/company/members").then(setPeople);
   const [error,setError]=useState("");
+  const [inviteMessage,setInviteMessage]=useState("");
   useEffect(()=>{if(manage)void api<Member[]>("/company/members").then(setPeople).catch(e=>setError(e.message));},[manage]);
   if(!company)return null;
   return <div className="stack">
@@ -185,8 +191,9 @@ export function SettingsPanel({person,busy,run,refresh}:{person:Person;busy:bool
       {manage&&<p className="muted">The configured provider receives questions and computed summaries for permitted datasets when this setting is enabled.</p>}
     </section>
     {manage&&<section className="card section-card"><div className="panel-head"><div><h2>Company members</h2><p>Invite representatives and manage workspace roles.</p></div></div>{error&&<p className="error-box">{error}</p>}
+      {inviteMessage&&<p className="success-box" role="status">{inviteMessage}</p>}
       <form className="invite-form" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));
-        void run(async()=>{await api("/company/members",json("POST",data));await load();form.reset();},"Invitation sent");}}>
+        setInviteMessage("");void run(async()=>{const result=await api<{message:string}>("/company/members",json("POST",data));setInviteMessage(result.message);form.reset();await load();});}}>
         <label>Name<input name="name" required/></label><label>Email<input name="email" type="email" required/></label>
         <label>Role<select name="role"><option value="analyst">Analyst</option><option value="viewer">Viewer</option>{person.role==="owner"&&<option value="company_admin">Company admin</option>}</select></label><Button type="submit" disabled={busy}>Send invite</Button>
       </form>
@@ -215,7 +222,7 @@ export function AdminPanel({onLogout,busy,run}:{onLogout:()=>void;busy:boolean;r
     const [company,member,operations]=await Promise.all([api<Company[]>("/admin/companies"),api<Member[]>("/admin/users"),api<Operations>("/admin/operations")]);
     setCompanies(company);setUsers(member);setOps(operations);
   }
-  useEffect(()=>{void load().catch(e=>setError(e.message));void fetch(fileHref("").replace(/\/api$/,"/health")).then(r=>setHealth(r.ok?"Operational":"Unavailable")).catch(()=>setHealth("Unavailable"));},[]);
+  useEffect(()=>{void load().catch(e=>setError(e.message));void fetch(healthHref).then(r=>setHealth(r.ok?"Operational":"Unavailable")).catch(()=>setHealth("Unavailable"));},[]);
   useEffect(()=>{setDocuments([]);if(selected)void api<Document[]>(`/admin/companies/${selected}/documents`).then(setDocuments).catch(e=>setError(e.message));},[selected]);
   const company=companies.find(c=>c.id===selected);
   return <main className="admin-screen"><div className="admin-top"><Brand/><Button variant="outline" onClick={onLogout}>Sign out</Button></div>

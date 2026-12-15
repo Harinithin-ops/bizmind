@@ -1,5 +1,5 @@
 import type { Analytics, Dataset, Filters, Notice, Point, Quality, Recommendation, Version } from "./api";
-import { format } from "./api";
+import { format, monthName } from "./api";
 
 const demoCurrency = "INR";
 
@@ -12,6 +12,16 @@ const months = ["2025-01","2025-02","2025-03","2025-04","2025-05","2025-06","202
 const sales = [72400,78700,75100,94600,88700,104100,99200,112800,108500,126100,118000,132600];
 const expense = [43100,46500,44700,52600,51000,56200,54400,58800,61200,65700,62900,73400];
 export const demoTrends = months.map((period,i) => ({period,revenue:sales[i],expense:expense[i],profit:sales[i]-expense[i]}));
+export function downloadDemoSales() {
+  const rows = demoTrends.map(({period,revenue,expense}, index) =>
+    [period + "-01",revenue,expense,demoCurrency,index === demoTrends.length - 1 ? "" : "Reconciled"].join(","));
+  const url = URL.createObjectURL(new Blob(["Date,Revenue,Expenses,Currency,Notes\r\n",rows.join("\r\n"),"\r\n"], {type:"text/csv"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "studio-north-monthly-sales.csv";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const quality = (rows: number, missing: number): Quality => ({rows, processed: rows, valid: rows - missing,
   score: Math.round(1000 * (rows - missing) / rows) / 10, missing, invalid: 0, duplicates: 0,
   issues: missing ? [{type: "Missing cells retained", count: missing, column: "Notes"}] : []});
@@ -35,7 +45,7 @@ export const demoDatasets: Dataset[] = directory.map((entry,i) => {
 });
 
 const recommendation = (latest: Point, previous: Point): Recommendation => ({
-  title: "Review December’s expense increase",
+  title: `Review the expense increase in ${monthName(latest.period)}`,
   problem: "Monthly costs rose in the last completed period.",
   evidence: `Reported expenses moved from ${format(Number(previous.expense),demoCurrency)} in ${previous.period} to ${format(Number(latest.expense),demoCurrency)} in ${latest.period}.`,
   explanation: "Higher spending may reflect greater demand, changing supplier rates, or accounting timing.",
@@ -49,7 +59,7 @@ export function demoAnalytics(version: string, filters: Filters): Analytics {
   const inventory = [{label:"Accessories",stock:118,records:2},{label:"Components",stock:94,records:2},{label:"Packaging",stock:252,records:2}]
     .filter(row=>!filters.category||row.label===filters.category);
   const trends: Point[] = version === "inventory" ? [] : demoTrends
-    .filter(row => (!filters.start || row.period >= filters.start.slice(0,7)) && (!filters.end || row.period <= filters.end.slice(0,7)))
+    .filter(row => (!filters.start || row.period + "-01" >= filters.start) && (!filters.end || row.period + "-01" <= filters.end))
     .map(row => version === "expenses" ? {period:row.period,expense:row.expense} : row);
   const total = (role: string) => trends.length && trends.some(row => Number.isFinite(row[role]))
     ? trends.reduce((sum,row) => sum + Number(row[role] || 0),0) : null;

@@ -320,6 +320,13 @@ def notifications(actor: MemberIdentity, db: Db):
              "created_at": row.created_at, "read": bool(was_read)} for row, was_read in rows]
 
 
+@router.get("/workspace")
+def workspace_snapshot(actor: MemberIdentity, db: Db):
+    return {"datasets": datasets(actor, db), "categories": categories(actor, db),
+            "notifications": notifications(actor, db), "reports": reports(actor, db),
+            "mappings": mapping_roles(actor)}
+
+
 @router.post("/notifications/{notification_id}/read", status_code=204)
 def read_notification(notification_id: UUID, actor: MemberIdentity, db: Db):
     row = db.scalar(select(Notification).where(Notification.id == notification_id, Notification.company_id == actor.company.id).with_for_update())

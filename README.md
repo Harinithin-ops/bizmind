@@ -32,6 +32,8 @@ Open [the workspace](http://localhost:3000) for a read-only sample dashboard and
 
 For a presentation, run `python -m app.cli create-demo` from `backend` with the local virtual environment active and migrations applied. The command creates a separate approved workspace, prints its generated password on first creation, and processes the included sales, inventory and fulfillment files. Sign in at [the local login page](http://localhost:3000/?action=login). Keep the printed password for future presentations. Re-running the command picks up pending or failed sample jobs.
 
+To deliver real email, copy `backend/.env.example` to `backend/.env` and set `SMTP_HOST`, `SMTP_PORT` (usually 587 for STARTTLS), and `SMTP_FROM` to a sender verified by your provider. Set `SMTP_USER` and `SMTP_PASSWORD` if your provider requires authentication. Restart the API, then use **Resend verification** for a pending account. Keep the SMTP credentials in the backend environment.
+
 Local mode defaults to SQLite, an on-disk private object store and in-process jobs. PostgreSQL, S3 and a separate Celery worker can also be used locally. Set values from [the backend sample environment](backend/.env.example) and run the worker if `REDIS_URL` is set. On Windows development environments, use Celery's solo pool.
 
 ```powershell
@@ -51,10 +53,10 @@ Local mode defaults to SQLite, an on-disk private object store and in-process jo
 
 ## Deploy without containers
 
-1. Push the project to a Git repository accessible to your Vercel and Render accounts. Set up HTTPS hostnames on the same site, such as `app.example.com` for Vercel and `api.example.com` for Render. Cookie authentication depends on the same-site relationship between these origins.
+1. Push the project to a Git repository accessible to your Vercel and backend hosting accounts. Use HTTPS for the frontend and backend.
 2. In Render, create a shared environment group named `bizmind-production`. Set `FRONTEND_URL` to the exact app origin. Configure a private S3-compatible bucket with public access blocked, the bucket credentials and region, and a STARTTLS SMTP service. Set optional LLM values only if desired. Keep these settings in the hosting environment.
 3. Create the Render Blueprint with path `backend/render.yaml`. It configures a native Python API, Celery worker, private managed PostgreSQL and a Redis-compatible queue. Verify resource sizes, pricing, and service region in the Blueprint plan before deploying. The API runs migrations before startup. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code) · [Render Blueprint fields](https://render.com/docs/blueprint-spec)
-4. In Vercel, import the repository and set the Root Directory to `frontend`. Set `NEXT_PUBLIC_API_URL` to the HTTPS API origin and deploy. A hosted build without this value serves the read-only sample dashboard and sample analyst. Company accounts and uploads require the API. [Vercel monorepo setup](https://vercel.com/docs/monorepos)
+4. In Vercel, import the repository and set the Root Directory to `frontend`. Set `BIZMIND_API_ORIGIN` to the production FastAPI HTTPS origin and redeploy. Vercel forwards `/api/*` through the frontend origin so cookie-based login works on a `vercel.app` domain. Set the backend's `FRONTEND_URL` to the public Vercel origin. For direct API access using same-site domains such as `app.example.com` and `api.example.com`, use `NEXT_PUBLIC_API_URL` instead. If both are set, the same-origin proxy takes precedence. A hosted build with neither setting serves the sample workspace. [Vercel rewrites](https://vercel.com/docs/routing/rewrites)
 5. From the API's hosting shell, run `python -m app.cli create-admin admin@example.com` to create the first platform account. Check `/health`, complete a registration and test an upload and report through the separate worker.
 6. Configure managed database backups, private object retention, and service logs in the hosting accounts. A queue publish interruption can leave a pending row. Inspect job counts in platform administration, then run `python -m app.cli replay-job dataset VERSION_UUID` or `python -m app.cli replay-job report REPORT_UUID` from an environment with service access.
 

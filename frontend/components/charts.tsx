@@ -1,13 +1,14 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Activity, ArrowUpRight, ChartNoAxesCombined, CircleDollarSign, Database, TrendingUp, Wallet } from "lucide-react";
+import { Activity, ArrowUpRight, ChartNoAxesCombined, Coins, Database, TrendingUp, Wallet } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Analytics, Dataset, format, Group, monthName, Point, Quality } from "@/lib/api";
 
 const GREEN = "#24a17c";
 const BLUE = "#8b9bc9";
 const GOLD = "#e6a446";
+const CURRENCY_SERIES = ["revenue","expense","profit","spend"];
 const SERIES: Record<string,{title:string;color:string}> = {
   revenue:{title:"Revenue",color:GREEN},expense:{title:"Expenses",color:BLUE},profit:{title:"Profit",color:GOLD},
   units:{title:"Units",color:GREEN},stock:{title:"Stock",color:BLUE},customers:{title:"Customers",color:GREEN},
@@ -21,12 +22,13 @@ export function Empty({ title, message, children }: {title:string;message?:strin
 export function Metrics({result, datasets}: {result:Analytics | null;datasets:Dataset[]}) {
   const extra = result?.metrics ? Object.keys(result.metrics).filter(key => !["revenue","profit","expense","margin"].includes(key) && result.metrics[key].value != null) : [];
   const primary = ["revenue","expense","profit","margin"].filter(key => result?.metrics[key]?.value != null);
-  const keys = result && primary.length < 2 ? [...primary,...extra].slice(0,4) : ["revenue","expense","profit","margin"];
-  const icons = [CircleDollarSign,Wallet,ChartNoAxesCombined,Activity];
+  const keys = [...primary,...extra].slice(0,4);
+  const icons = [Coins,Wallet,ChartNoAxesCombined,Activity];
   const note = ["Income across selected records","Spending across selected records","Profit across selected records","Net profit as a share of revenue"];
   const currencyKeys = ["revenue","expense","profit","salary","gross_profit","sales","spend","average_order","cac"];
-  const fallback = [{label:"Datasets",value:datasets.length},{label:"Records processed",value:datasets.reduce((n,d)=>n+(d.versions[0]?.quality.processed || 0),0)},
-    {label:"Ready datasets",value:datasets.filter(d=>d.versions[0]?.status==="ready").length},{label:"Queued versions",value:datasets.flatMap(d=>d.versions).filter(v=>v.status==="queued").length}];
+  const ready = datasets.flatMap(dataset=>dataset.versions.find(version=>version.status==="ready") || []);
+  const fallback = [{label:"Datasets",value:datasets.length},{label:"Records processed",value:ready.reduce((sum,version)=>sum+(version.quality.processed||0),0)},
+    {label:"Ready datasets",value:ready.length},{label:"Queued versions",value:datasets.flatMap(d=>d.versions).filter(v=>v.status==="queued").length}];
   const items = keys.length ? keys.map((key,i)=>({key,label:result?.metrics[key]?.label ?? key,value:result?.metrics[key]?.value, note: ["revenue","expense","profit","margin"].includes(key) ? note[["revenue","expense","profit","margin"].indexOf(key)] : "Computed from selected records", icon:icons[i]}))
     : fallback.map((item,i)=>({...item,key:item.label,note:"Workspace totals",icon:icons[i]}));
   return <div className="metric-grid">{items.map(({key,label,value,note:subtitle,icon:Icon},i) => {
@@ -45,26 +47,35 @@ export function TrendChart({points,currency,keys,onPeriod}: {points:Point[];curr
   const [mode,setMode] = useState<"area"|"line">("area");
   const [hidden,setHidden] = useState<string[]>([]);
   const available = (keys || Object.keys(SERIES)).filter(key=>points.some(point=>point[key] != null)).slice(0,3);
-  const visible = available.filter(key=>!hidden.includes(key));
+  const enabled = available.filter(key=>!hidden.includes(key));
+  const visible = enabled.length ? enabled : available.slice(0,1);
   const Chart = mode === "area" ? AreaChart : LineChart;
-  const monetary = available.every(key=>["revenue","expense","profit","spend"].includes(key));
+  const monetary = visible.every(key=>CURRENCY_SERIES.includes(key));
   const amount = (value: number, short = false) => format(value,monetary ? currency : null,short);
   return <article className="card chart-card">
     <div className="panel-head"><div><h2>{keys?.length === 1 ? `${SERIES[keys[0]]?.title || keys[0]} trend` : "Performance trends"}</h2><p>Monthly breakdown across selected records</p></div>
       <div className="toggle" aria-label="Chart type"><button type="button" className={mode==="area"?"active":""} aria-pressed={mode==="area"} onClick={()=>setMode("area")}>Area</button>
         <button type="button" className={mode==="line"?"active":""} aria-pressed={mode==="line"} onClick={()=>setMode("line")}>Line</button></div></div>
     {!available.length ? <Empty title="No monthly trend available" message="A mapped date and numeric measure are needed to plot performance."/> : <>
-      <div className="legend">{available.map(key=><button key={key} type="button" aria-pressed={!hidden.includes(key)} onClick={()=>setHidden(items=>items.includes(key)?items.filter(item=>item!==key):visible.length>1?[...items,key]:items)}><i style={{background:SERIES[key]?.color || GREEN}}/>{SERIES[key]?.title || key}</button>)}</div>
+      <div className="legend">{available.map(key=><button key={key} type="button" aria-pressed={visible.includes(key)} onClick={()=>setHidden(items=>visible.includes(key)?visible.length>1?[...items,key]:items:items.filter(item=>item!==key))}><i style={{background:SERIES[key]?.color || GREEN}}/>{SERIES[key]?.title || key}</button>)}</div>
       <div className="chart-area"><ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <Chart data={points} margin={{top:14,right:10,left:0,bottom:3}} onClick={event=>{ if(onPeriod && event?.activeLabel) onPeriod(String(event.activeLabel)); }}>
           <defs>{available.map(key=><linearGradient key={key} id={id+key} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={SERIES[key]?.color || GREEN} stopOpacity={0.22}/><stop offset="100%" stopColor={SERIES[key]?.color || GREEN} stopOpacity={0.02}/></linearGradient>)}</defs>
           <CartesianGrid stroke="#e5ede9" vertical={false} strokeDasharray="3 4"/><XAxis dataKey="period" tickFormatter={monthName} axisLine={false} tickLine={false} tickMargin={11} minTickGap={13} tick={{fill:"#697e75",fontSize:11}}/>
           <YAxis width={59} tickFormatter={(value:number)=>amount(value,true)} axisLine={false} tickLine={false} tick={{fill:"#697e75",fontSize:11}}/>
-          <Tooltip labelFormatter={(value)=>String(value)} formatter={(value,name)=>[format(Number(value),["revenue","expense","profit","spend"].includes(String(name))?currency:null),SERIES[String(name)]?.title || String(name)]}/>
+          <Tooltip labelFormatter={(value)=>String(value)} formatter={(value,name)=>[format(Number(value),CURRENCY_SERIES.includes(String(name))?currency:null),SERIES[String(name)]?.title || String(name)]}/>
           {visible.map(key=>mode === "area" ? <Area key={key} dataKey={key} type="monotone" stroke={SERIES[key]?.color || GREEN} strokeWidth={2.5} fill={`url(#${id+key})`} isAnimationActive={false}/>
             : <Line key={key} dataKey={key} type="monotone" stroke={SERIES[key]?.color || GREEN} strokeWidth={2.5} dot={false} isAnimationActive={false}/>)}
         </Chart>
       </ResponsiveContainer></div>
+      <details className="chart-values">
+        <summary>View monthly values</summary>
+        <div className="table-scroll"><table className="data-table"><thead><tr><th scope="col">Month</th>{visible.map(key=><th scope="col" key={key}>{SERIES[key]?.title||key}</th>)}</tr></thead>
+          <tbody>{points.map(point=><tr key={point.period}><th scope="row">{point.period}</th>{visible.map(key=>{
+            const value=point[key];return <td key={key}>{format(typeof value==="number"?value:null,CURRENCY_SERIES.includes(key)?currency:null)}</td>;
+          })}</tr>)}</tbody>
+        </table></div>
+      </details>
     </>}
   </article>;
 }

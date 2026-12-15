@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import storage
-from .auth import (COOKIE, PASSWORDS, Identity, audit, check_password, clear_session_cookie, email_link, identity,
+from .auth import (COOKIE, PASSWORDS, Identity, audit, check_password, clear_session_cookie, delivery_message, email_link, identity,
                    issue, manage, platform, session_cookie, token_user, workspace)
 from .db import Audit, Company, CompanyDocument, Dataset, Member, Notification, Report, Token, User, Version, get_db
 from .http import commit, download, file_data
@@ -77,7 +77,10 @@ async def register(db: Db, payload: str = Form(...), file: UploadFile = File(...
         storage.delete(key)
         raise
     send(email, "verify", secret)
-    return {"message": "Check your company email to confirm the registration. Platform review follows email confirmation."}
+    return {"message": delivery_message(
+        "Check your company email to confirm the registration. Platform review follows email confirmation.",
+        "Registration saved. ",
+    )}
 
 
 @router.post("/auth/verification-document")
@@ -109,7 +112,10 @@ def login(payload: Login, response: Response, request: Request, db: Db):
     if not check_password(user, payload.password):
         raise HTTPException(401, "Email or password is incorrect.")
     if not user.verified:
-        raise HTTPException(403, "Confirm your email before signing in.")
+        raise HTTPException(403, delivery_message(
+            "Confirm your email before signing in. Use Resend verification if you need a new link.",
+            "Confirm your email before signing in. ",
+        ))
     member = db.scalar(select(Member).where(Member.user_id == user.id))
     company = db.get(Company, member.company_id) if member else None
     if not user.platform_admin and (not company or company.status != "approved"):
@@ -155,7 +161,10 @@ def request_link(payload: EmailPayload, request: Request, db: Db):
             send(user.email, purpose, secret)
         except HTTPException:
             pass
-    return {"message": "If an eligible account exists, a link will be sent to that address."}
+    return {"message": delivery_message(
+        "If an eligible account exists, a link will be sent to that address.",
+        "If an eligible account exists, BizMind creates a new link. ",
+    )}
 
 
 @router.post("/auth/verify")
@@ -210,7 +219,7 @@ def invite_user(payload: InvitePayload, actor: Manager, db: Db):
     audit(db, actor, "member.invited", user_id=str(user.id), role=payload.role)
     commit(db)
     send(email, "invite", secret)
-    return {"message": "Invitation sent."}
+    return {"message": delivery_message("Invitation sent.", "Invitation created. ")}
 
 
 @router.patch("/company/members/{user_id}")

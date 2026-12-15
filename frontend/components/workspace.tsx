@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, CalendarDays, ChartNoAxesCombined, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleAlert, Database, FileText, LayoutDashboard, LogIn, Menu, Plus, Send, Settings, Sparkles, TrendingUp, UploadCloud, Wallet, X } from "lucide-react";
-import { api, Analytics, ApiError, asDate, blankFilters, Category, ChatMessage, Dataset, Filters, format, json, Notice, Person, Report, Version, workspaceApiAvailable } from "@/lib/api";
-import { demoAnalytics, demoCategories, demoDatasets, demoNotices } from "@/lib/demo";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, ChartNoAxesCombined, Check, ChevronRight, ChevronsUpDown, CircleAlert, Database, FileText, LayoutDashboard, LogIn, Menu, Plus, RotateCw, Send, Settings, Sparkles, TrendingUp, UploadCloud, Wallet, X } from "lucide-react";
+import { api, Analytics, ApiError, blankFilters, ChatMessage, Dataset, Filters, format, json, Person, Version, workspaceApiAvailable, WorkspaceSnapshot } from "@/lib/api";
+import { demoAnalytics, demoCategories, demoDatasets, demoNotices, downloadDemoSales } from "@/lib/demo";
 import { Access, AccessMode, Brand } from "./access";
 import { Empty, ForecastChart, GroupChart, Metrics, QualityCard, TrendChart } from "./charts";
 import { AdminPanel, DatasetDetails, DatasetTable, NotificationsPanel, QualityPanel, RelationshipsPanel, ReportsPanel, roleText, SettingsPanel, UploadForm } from "./operations";
 import { Button } from "./ui/button";
+import { AnalysisFilters, DatasetScope } from "./workspace-controls";
 
 const pages = [
   {id:"overview",label:"Overview",group:"Workspace",icon:LayoutDashboard,description:"Track performance and explore insights across your business data."},
@@ -37,12 +38,14 @@ function Dialog({title,children,onClose}:{title:string;children:ReactNode;onClos
   </dialog>;
 }
 
-function Welcome({name,demo,onAnalyst}:{name?:string;demo:boolean;onAnalyst:()=>void}) {
+function Welcome({name,demo,hasData,action,onAnalyst}:{name?:string;demo:boolean;hasData:boolean;action:()=>void;onAnalyst:()=>void}) {
   return <section className="hero">
-    <div className="hero-content"><div className="hero-tag"><Sparkles size={14}/> AI BUSINESS INTELLIGENCE</div>
-      <h2>{demo?"Clarity for every business decision":`Welcome back, ${name?.split(" ")[0] || "there"}`}</h2>
-      <p>{demo?"Explore what’s driving performance and turn your data into your next move.":"Explore performance, ask questions, and uncover the next opportunity in your data."}</p>
-      <button className="hero-action" onClick={onAnalyst}><Sparkles size={16}/> Ask AI Analyst <ArrowRight size={15}/></button>
+    <div className="hero-content"><div className="hero-tag"><Database size={14}/> {demo?"STUDIO NORTH SAMPLE WORKSPACE":"WORKSPACE OVERVIEW"}</div>
+      <h2>{demo?"Explore Studio North’s performance":`Welcome back, ${name?.split(" ")[0] || "there"}`}</h2>
+      <p>{demo?"Follow a year of sample revenue, expenses, and forecasts in Indian rupees.":hasData?"Review recent performance, compare periods, and ask questions about your datasets.":"Upload a CSV or Excel file to check its quality and build your first analysis."}</p>
+      <div className="hero-actions">{(demo||hasData)&&<button className="hero-action" onClick={onAnalyst}><Sparkles size={16}/> Ask AI Analyst <ArrowRight size={15}/></button>}
+        {demo?<button className="hero-secondary" onClick={downloadDemoSales}><ArrowDownToLine size={16}/> Download sample CSV</button>
+          : !hasData&&<button className="hero-action" onClick={action}><Database size={16}/> Open datasets <ArrowRight size={15}/></button>}</div>
     </div>
     <div className="hero-art" aria-hidden="true">
       <div className="hero-orbit orbit-one"/><div className="hero-orbit orbit-two"/>
@@ -210,43 +213,51 @@ export function Workspace() {
   const [access,setAccess]=useState<AccessMode|null>(null);
   const [token,setToken]=useState("");
   const [page,setPage]=useState<Page>("overview");
-  const [datasets,setDatasets]=useState<Dataset[]>([]);
-  const [categories,setCategories]=useState<Category[]>([]);
-  const [notices,setNotices]=useState<Notice[]>([]);
-  const [reports,setReports]=useState<Report[]>([]);
-  const [roles,setRoles]=useState<string[]>([]);
+  const [snapshot,setSnapshot]=useState<WorkspaceSnapshot|null>(null);
+  const [workspaceError,setWorkspaceError]=useState("");
+  const refreshGeneration=useRef(0);
   const [demoInbox,setDemoInbox]=useState(demoNotices);
   const [selected,setSelected]=useState("");
   const [filters,setFilters]=useState<Filters>(blankFilters);
   const [modal,setModal]=useState<Modal>(null);
   const [uploadTarget,setUploadTarget]=useState("");
   const [mobile,setMobile]=useState(false);
+  const navToggle=useRef<HTMLButtonElement>(null);
+  const sidebar=useRef<HTMLElement>(null);
+  const main=useRef<HTMLElement>(null);
   const [accountMenu,setAccountMenu]=useState(false);
   const [busy,setBusy]=useState(false);
   const [feedback,setFeedback]=useState<{message:string;error:boolean}|null>(null);
   const [analytics,setAnalytics]=useState<{key:string;result:Analytics}|null>(null);
-  const [loadingData,setLoadingData]=useState(false);
+  const [analyticsRetry,setAnalyticsRetry]=useState(0);
   const [analyticsError,setAnalyticsError]=useState<{key:string;message:string}|null>(null);
   const real=!!person;
   const presentationDemo=person?.company?.profile.workspace_type==="Presentation demo";
   const editable=!person||["owner","company_admin","analyst"].includes(person.role);
-  const list=real?datasets:demoDatasets;
-  const categoryList=real?categories:demoCategories;
-  const inbox=real?notices:demoInbox;
+  const list=real?snapshot?.datasets||[]:demoDatasets;
+  const categoryList=real?snapshot?.categories||[]:demoCategories;
+  const inbox=real?snapshot?.notifications||[]:demoInbox;
   const incoming=inbox.filter(item=>!item.read).length;
   const versions=list.flatMap(d=>d.versions);
-  const version=versions.find(v=>v.id===selected)||list.flatMap(d=>d.versions.slice(0,1)).find(v=>v.status==="ready")||versions[0];
+  const version=versions.find(v=>v.id===selected)||versions.find(v=>v.status==="ready")||versions[0];
   const current=list.find(d=>d.id===version?.dataset_id);
   const queryKey=JSON.stringify([version?.id,filters]);
   const result=real?(analytics?.key===queryKey?analytics.result:null):(version?demoAnalytics(version.id,filters):null);
   const info=pages.find(item=>item.id===page)||pages[0];
 
   const refreshPerson=useCallback(async()=>{setPerson(await api<Person>("/auth/me"));},[]);
-  const refresh=useCallback(async()=>{
-    const [data,cats,notificationRows,reportRows,roleRows]=await Promise.all([
-      api<Dataset[]>("/datasets"),api<Category[]>("/categories"),api<Notice[]>("/notifications"),api<Report[]>("/reports"),api<string[]>("/mappings"),
-    ]);
-    setDatasets(data);setCategories(cats);setNotices(notificationRows);setReports(reportRows);setRoles(roleRows);
+  const refresh=useCallback(async(signal?:AbortSignal)=>{
+    const generation=++refreshGeneration.current;
+    try {
+      const data=await api<WorkspaceSnapshot>("/workspace",{signal});
+      if(generation===refreshGeneration.current&&!signal?.aborted){setSnapshot(data);setWorkspaceError("");}
+    } catch(error) {
+      if(generation!==refreshGeneration.current||signal?.aborted)return;
+      if(error instanceof ApiError&&[401,403].includes(error.status)){
+        setSnapshot(null);setAnalytics(null);setPerson(null);setSelected("");setFilters(blankFilters);setModal(null);setAccess("login");
+      }
+      setWorkspaceError(error instanceof Error?error.message:"Could not refresh your workspace.");
+    }
   },[]);
   useEffect(()=>{
     const params=new URLSearchParams(window.location.search);
@@ -266,16 +277,24 @@ export function Workspace() {
     if(workspaceApiAvailable)void refreshPerson().catch(error=>{if(error instanceof ApiError&&![401,403].includes(error.status))setFeedback({message:error.message,error:true});});
     return()=>window.removeEventListener("hashchange",sync);
   },[refreshPerson]);
+  const companyId=person?.company?.id;
   useEffect(()=>{
-    if(!person?.company)return;
-    setLoadingData(true);
-    void refresh().catch(error=>setFeedback({message:error.message,error:true})).finally(()=>setLoadingData(false));
-  },[person?.company?.id,refresh]);
-  const pending=real&&(versions.some(v=>v.status==="queued")||reports.some(r=>r.status==="queued"));
+    if(!companyId)return;
+    const controller=new AbortController();
+    void refresh(controller.signal);
+    return()=>controller.abort();
+  },[companyId,refresh]);
+  const pending=real&&(versions.some(v=>v.status==="queued")||Boolean(snapshot?.reports.some(r=>r.status==="queued")));
   useEffect(()=>{
     if(!pending)return;
-    const timer=window.setInterval(()=>void refresh().catch(error=>setFeedback({message:error.message,error:true})),3000);
-    return()=>window.clearInterval(timer);
+    const controller=new AbortController();
+    let timer:number;
+    async function poll(){
+      if(!document.hidden)await refresh(controller.signal);
+      if(!controller.signal.aborted)timer=window.setTimeout(poll,3000);
+    }
+    timer=window.setTimeout(poll,3000);
+    return()=>{controller.abort();window.clearTimeout(timer);};
   },[pending,refresh]);
   useEffect(()=>{
     if(!real||version?.status!=="ready"||!filteredPages.includes(page))return;
@@ -284,21 +303,35 @@ export function Workspace() {
       .then(data=>{if(!controller.signal.aborted){setAnalytics({key:queryKey,result:data});setAnalyticsError(null);}})
       .catch(error=>{if(!controller.signal.aborted)setAnalyticsError({key:queryKey,message:error.message});});
     return()=>controller.abort();
-  },[real,version?.id,version?.status,filters,queryKey,page]);
+  },[real,version?.id,version?.status,filters,queryKey,page,analyticsRetry]);
   useEffect(()=>{
     if(!feedback||feedback.error)return;
     const timer=window.setTimeout(()=>setFeedback(null),4500);
     return()=>window.clearTimeout(timer);
   },[feedback]);
+  useEffect(()=>{
+    if(!mobile)return;
+    sidebar.current?.querySelector<HTMLElement>('nav [aria-current="page"]')?.focus();
+    function onEscape(event:KeyboardEvent){
+      if(event.key==="Escape"){setMobile(false);navToggle.current?.focus();}
+    }
+    window.addEventListener("keydown",onEscape);
+    return()=>window.removeEventListener("keydown",onEscape);
+  },[mobile]);
 
   function navigate(next:Page) {
     setPage(next);setMobile(false);setAccountMenu(false);
     if(window.location.hash!==`#${next}`)window.location.hash=next;
     window.scrollTo({top:0});
+    if(mobile)main.current?.focus();
   }
   function choose(id:string,to?:Page) {
     setSelected(id);setFilters(blankFilters);
     if(to)navigate(to);
+  }
+  function openDataset(id:string) {
+    choose(id,"datasets");
+    window.requestAnimationFrame(()=>document.getElementById("dataset-details")?.focus());
   }
   async function run(fn:()=>Promise<unknown>,success?:string) {
     setBusy(true);setFeedback(null);
@@ -309,7 +342,8 @@ export function Workspace() {
   async function logout() {
     await run(async()=>{
       await api("/auth/logout",json("POST"));
-      setPerson(null);setDatasets([]);setCategories([]);setReports([]);setNotices([]);setAnalytics(null);setSelected("");setFilters(blankFilters);navigate("overview");
+      refreshGeneration.current++;
+      setPerson(null);setSnapshot(null);setWorkspaceError("");setAnalytics(null);setSelected("");setFilters(blankFilters);navigate("overview");
     });
   }
   function upload(target="") {
@@ -324,20 +358,17 @@ export function Workspace() {
   if(access)return <Access key={access} mode={access} token={token} onMode={setAccess} onClose={()=>setAccess(null)} onLogin={async()=>{await refreshPerson();setAccess(null);choose("","overview");}}/>;
   if(person?.role==="platform_admin")return <><AdminPanel onLogout={()=>void logout()} run={run} busy={busy}/>{feedbackNode}</>;
 
-  const loading=loadingData||(real&&version?.status==="ready"&&filteredPages.includes(page)&&!result&&analyticsError?.key!==queryKey);
+  const loading=Boolean(companyId&&!snapshot&&!workspaceError)||(real&&version?.status==="ready"&&filteredPages.includes(page)&&!result&&analyticsError?.key!==queryKey);
   const readyPage=(!version||version.status!=="ready")&&["analytics","predictions","expenses","recommendations","analyst"].includes(page);
-  const chooser = version&&scopedPages.includes(page)&&<div className="toolbar">
-    <label className="filter-select"><Database size={16}/><span className="sr-only">Dataset and version</span>
-      <select value={version.id} onChange={e=>choose(e.target.value)}>{list.map(d=><optgroup label={d.name} key={d.id}>{d.versions.map((v,i)=><option value={v.id} key={v.id}>{i===0?d.name:`${d.name} · ${asDate(v.created_at)}`}</option>)}</optgroup>)}</select><ChevronDown className="select-chevron" size={14}/></label>
-    {filteredPages.includes(page)&&<Button variant="outline" onClick={()=>setModal("filters")} title="Filter dataset and reporting period"><CalendarDays size={16}/>{filters.start||filters.end?`${filters.start||"Start"} – ${filters.end||"Latest"}`:real?"All dates":"Jan – Dec 2025"}{filters.category||filters.segment?<i className="dot green"/>:<ChevronDown size={14}/>}</Button>}
-    {Object.values(filters).some(Boolean)&&<button className="link-button" onClick={()=>setFilters(blankFilters)}>Clear filters</button>}
-  </div>;
+  const chooser=version&&current&&scopedPages.includes(page)&&<DatasetScope datasets={list} dataset={current} version={version}
+    filters={filters} canFilter={filteredPages.includes(page)} onSelect={choose} onFilter={()=>setModal("filters")} onChangeFilters={setFilters}/>;
 
   return <div className="app-shell">
-    {mobile&&<button className="mobile-scrim" aria-label="Close navigation" onClick={()=>setMobile(false)}/>}
-    <aside className={`sidebar ${mobile?"mobile-open":""}`}><Brand/>
+    <a className="skip-link" href="#main-content" onClick={event=>{event.preventDefault();main.current?.focus();}}>Skip to main content</a>
+    {mobile&&<button className="mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={()=>{setMobile(false);navToggle.current?.focus();}}/>}
+    <aside id="workspace-sidebar" ref={sidebar} className={`sidebar ${mobile?"mobile-open":""}`}><Brand/>
       <div className="workspace-switch"><span className="workspace-avatar">{person?.company?.name.slice(0,1).toUpperCase()||"S"}</span>
-        <div><strong>{person?.company?.name||"Studio North"}</strong><small>{presentationDemo?"Presentation demo":real?"Company workspace":"Sample workspace"}</small></div><ChevronsUpDown size={16}/>
+        <div><strong>{person?.company?.name||"Studio North"}</strong><small>{presentationDemo?"Presentation demo":real?"Company workspace":"Sample workspace"}</small></div>
       </div>
       <nav aria-label="Main navigation">{["Workspace","Intelligence","Management"].map(group=><div className="nav-section" key={group}><div className="nav-heading">{group}</div>
         {pages.filter(item=>item.group===group).map(({id,label,icon:Icon})=><a key={id} href={`#${id}`} aria-current={page===id?"page":undefined}
@@ -347,39 +378,53 @@ export function Workspace() {
         {accountMenu&&<div className="account-menu">{real?<button onClick={()=>void logout()}>Sign out</button>:<><button onClick={()=>setAccess("login")}>Sign in</button><button onClick={()=>setAccess("register")}>Register a company</button></>}</div>}</div>
     </aside>
     <div className="main-shell"><header className="topbar">
-      <div className="breadcrumbs"><button className="icon-button menu-toggle" aria-label="Open navigation" aria-expanded={mobile} onClick={()=>setMobile(true)}><Menu size={22}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{info.label}</strong></div>
+      <div className="breadcrumbs"><button ref={navToggle} className="icon-button menu-toggle" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={mobile} onClick={()=>setMobile(true)}><Menu size={22}/></button><span>Workspace</span><ChevronRight size={14}/><strong>{info.label}</strong></div>
       <div className="top-actions">{(!real||presentationDemo)&&<span className="sample-label"><i/>{presentationDemo?"Presentation demo":"Sample data"}</span>}<button className="icon-button notification-button" aria-label={`Notifications${incoming?`, ${incoming} unread`:""}`} onClick={()=>navigate("notifications")}><Bell size={20}/>{incoming>0&&<i/>}</button>
         {!real&&<Button variant="outline" onClick={()=>setAccess("login")}><LogIn size={16}/><span>Sign in</span></Button>}
         {real&&<span className="top-avatar" title={person.name}>{person.name[0]?.toUpperCase()}</span>}</div>
     </header>
-    <main className="content" id="main-content">
+    <main ref={main} tabIndex={-1} className="content" id="main-content">
       <div className="page-head"><div><h1>{page==="overview"?"Business overview":info.label}</h1><p>{info.description}</p></div>
         <div className="action-row">{page==="overview"&&<Button variant="outline" onClick={()=>navigate("reports")}><ArrowDownToLine size={16}/>Reports</Button>}
-        {editable&&["overview","datasets"].includes(page)&&<Button onClick={()=>upload()}><Plus size={18}/>Upload dataset</Button>}
-        {page==="datasets"&&editable&&<Button variant="outline" onClick={()=>setModal("category")}>New category</Button>}</div>
+        {editable&&workspaceApiAvailable&&["overview","datasets"].includes(page)&&<Button onClick={()=>upload()}><Plus size={18}/>Upload dataset</Button>}
+        {page==="datasets"&&real&&editable&&<Button variant="outline" onClick={()=>setModal("category")}>New category</Button>}
+        {page==="datasets"&&!real&&<Button variant="outline" onClick={downloadDemoSales}><ArrowDownToLine size={16}/>Sample CSV</Button>}</div>
       </div>
-      {page==="overview"&&<Welcome name={person?.name} demo={!real} onAnalyst={()=>navigate("analyst")}/>}
-      {page==="overview"?<div className="overview-toolbar">{chooser}<div className="workspace-summary" aria-label="Workspace totals">
+      {page==="overview"&&<Welcome name={person?.name} demo={!real} hasData={versions.some(v=>v.status==="ready")} action={()=>navigate("datasets")} onAnalyst={()=>navigate("analyst")}/>}
+      {chooser}
+      {page==="overview"&&(!real||snapshot)&&<div className="workspace-summary" aria-label="Workspace totals">
         <span><Database size={14}/><strong>{format(list.length)}</strong> datasets</span>
         <span><Check size={14}/><strong>{format(list.reduce((sum,dataset)=>sum+(dataset.versions.find(item=>item.status==="ready")?.quality.processed||0),0))}</strong> records processed</span>
         <span><Activity size={14}/><strong>{format(versions.filter(item=>item.status==="queued").length)}</strong> queued jobs</span>
-      </div></div>:chooser}
-      {loading&&<div className="loading-line" role="status">Loading workspace data…</div>}
-      {analyticsError?.key===queryKey&&filteredPages.includes(page)&&<div className="error-box" role="alert">{analyticsError.message}</div>}
-      {readyPage ? <section className="card"><Empty title="No processed dataset selected" message="Choose a ready dataset to unlock this view.">{editable&&<Button onClick={()=>upload()}><UploadCloud size={16}/>Upload a dataset</Button>}</Empty></section> :
+      </div>}
+      {real&&workspaceError&&<div className="workspace-alert error-box" role="alert"><span>{workspaceError}</span><Button variant="outline" onClick={()=>{setWorkspaceError("");void refresh();}}><RotateCw size={15}/>Retry</Button></div>}
+      {analyticsError?.key===queryKey&&filteredPages.includes(page)&&<div className="workspace-alert error-box" role="alert"><span>{analyticsError.message}</span><Button variant="outline" onClick={()=>{setAnalyticsError(null);setAnalyticsRetry(index=>index+1);}}><RotateCw size={15}/>Retry analysis</Button></div>}
+      {loading?<section className="card workspace-loading" role="status" aria-live="polite"><Activity size={20}/> Loading {snapshot?"dataset analysis":"workspace data"}…</section>:
+        real&&!snapshot?null:
+        result?.rows===0&&Object.values(filters).some(Boolean)&&filteredPages.includes(page)&&page!=="reports"?
+          <section className="card"><Empty title="No records match these filters" message="Choose a wider reporting period or clear the category and segment filters.">
+            <Button variant="outline" onClick={()=>setFilters(blankFilters)}>Clear filters</Button></Empty></section>:
+        readyPage ? <section className="card"><Empty title={version?.status==="queued"?"Dataset is processing":version?.status==="failed"?"Dataset needs attention":"No processed dataset selected"}
+          message={version?.status==="queued"?"This view will update when processing completes.":version?.status==="failed"?"Review the validation error in Datasets, then retry processing.":"Choose a ready dataset to use this view."}>
+          <Button variant="outline" onClick={()=>navigate("datasets")}>Open datasets <ArrowRight size={16}/></Button>
+          {editable&&!version&&<Button onClick={()=>upload()}><UploadCloud size={16}/>Upload a dataset</Button>}</Empty></section> :
         page==="overview" ? <>
           <Metrics result={result} datasets={list}/>
-          <div className="overview-grid"><TrendChart points={result?.trends||[]} currency={result?.currency}/><QualityCard quality={version?.quality} onOpen={()=>navigate("quality")}/></div>
+          <div className="overview-grid">
+            {result&&!result.trends.length&&Object.values(result.groups).some(rows=>rows.length>0)
+              ? <Breakdown result={result}/> : <TrendChart points={result?.trends||[]} currency={result?.currency}/>}
+            <QualityCard quality={version?.quality} onOpen={()=>navigate("quality")}/>
+          </div>
           <div className="overview-grid bottom-grid"><section className="card recent-card"><div className="panel-head"><div><h2>Recent datasets</h2><p>Latest files in your workspace</p></div><button className="link-button" onClick={()=>navigate("datasets")}>View all <ArrowRight size={16}/></button></div>
-            <DatasetTable datasets={list} categories={categoryList} onSelect={id=>choose(id,"datasets")}/></section>
+            <DatasetTable datasets={list} categories={categoryList} onSelect={openDataset}/></section>
             <section className="card section-card insight-card"><div className="panel-head"><div><h2>AI insights</h2><p>Findings from selected data</p></div><span className="insight-icon"><Sparkles size={17}/></span></div>
               {result?.recommendations[0]?<><div className="insight-message"><strong>{result.recommendations[0].title}</strong><p>{result.recommendations[0].problem}</p></div>
               <button className="link-button" onClick={()=>navigate("recommendations")}>Explore recommendation <ArrowUpRight size={16}/></button></>:<p className="muted">Insights appear when the selected data supports an action.</p>}
               {Object.values(result?.forecasts||{}).some(item=>item.status==="ready")&&<button className="link-button" onClick={()=>navigate("predictions")}>Review latest forecast <ArrowUpRight size={16}/></button>}
             </section></div>
         </> : page==="datasets" ? <div className="stack"><section className="card recent-card"><div className="panel-head"><div><h2>Dataset library</h2><p>{list.length} {list.length===1?"dataset":"datasets"} in this workspace</p></div></div>
-          <DatasetTable datasets={list} categories={categoryList} detailed onSelect={id=>choose(id)}/></section>
-          {current&&version&&<DatasetDetails key={version.id} dataset={current} version={version} categories={categoryList} roles={roles} editable={real&&editable} busy={busy} run={run} refresh={refresh} onUpload={()=>upload(current.id)}/>}
+          <DatasetTable datasets={list} categories={categoryList} detailed selectedId={current?.id} onSelect={openDataset}/></section>
+          {current&&version&&<DatasetDetails key={version.id} dataset={current} version={version} categories={categoryList} roles={snapshot?.mappings||[]} editable={real&&editable} busy={busy} run={run} refresh={refresh} onUpload={()=>upload(current.id)}/>}
           <RelationshipsPanel real={real} datasets={list} editable={real&&editable} busy={busy} run={run}/>
         </div> : page==="quality" ? <QualityPanel version={version} onDatasets={()=>navigate("datasets")}/> :
         page==="analytics"&&result ? <AnalyticsPage result={result} datasets={list}/> :
@@ -388,7 +433,7 @@ export function Workspace() {
         page==="recommendations"&&result ? <div className="stack"><Recommendations result={result}/>
           {person?.company?.llm_enabled&&editable&&result.recommendations.length>0&&version&&<Explanation key={queryKey} version={version} filters={filters}/>}</div> :
         page==="analyst"&&(result||(!loading&&version)) ? <Analyst key={version?.id} result={result||emptyResult} version={version} filters={filters} real={real} editable={editable}/> :
-        page==="reports" ? <ReportsPanel reports={reports} version={version} datasets={list} filters={filters} editable={real&&editable} busy={busy} run={run} refresh={refresh}/> :
+        page==="reports" ? <ReportsPanel reports={snapshot?.reports||[]} version={version} datasets={list} filters={filters} editable={real&&editable} busy={busy} run={run} refresh={refresh}/> :
         page==="notifications" ? <NotificationsPanel notices={inbox} onRead={markRead}/> :
         page==="settings" ? person ? <SettingsPanel person={person} busy={busy} run={run} refresh={refreshPerson}/> : <section className="card"><Empty title="Manage your company workspace" message="Sign in or register to manage company details, members and AI settings."><Button onClick={()=>setAccess("register")}>Register a company <ArrowRight size={16}/></Button></Empty></section> : null}
       <footer className="app-footer"><span>BizMind AI</span><span>{real?"Company workspace":"Sample workspace"}</span></footer>
@@ -399,15 +444,7 @@ export function Workspace() {
         if(ok)setModal(null);return ok;
       }}/>:<div className="stack"><p className="muted">Register a company or sign in to upload files and generate private analytics.</p><Button onClick={()=>{setModal(null);setAccess("register");}}>Register a company <ArrowRight size={16}/></Button><Button variant="outline" onClick={()=>{setModal(null);setAccess("login");}}>Sign in</Button></div>):
         modal==="category"?(real?<form className="stack" onSubmit={e=>{e.preventDefault();const form=Object.fromEntries(new FormData(e.currentTarget));void run(async()=>{await api("/categories",json("POST",form));await refresh();setModal(null);},"Category created");}}><label>Category name<input autoFocus name="name" required maxLength={80}/></label><Button type="submit" disabled={busy}>Create category</Button></form>:<div className="stack"><p className="muted">Sign in to manage your dataset categories.</p><Button onClick={()=>{setModal(null);setAccess("login");}}>Sign in</Button></div>):
-        <form className="stack" onSubmit={(e:FormEvent<HTMLFormElement>)=>{
-          e.preventDefault();const values=new FormData(e.currentTarget);const next={...blankFilters};for(const key of Object.keys(next) as (keyof Filters)[])next[key]=String(values.get(key)||"")||null;
-          setFilters(next);setModal(null);}}>
-          {version?.mappings.date&&<div className="form-grid"><label>From<input name="start" type="date" defaultValue={filters.start||""} max={filters.end||"2200-12-31"} min="1700-01-01"/></label>
-          <label>To<input name="end" type="date" defaultValue={filters.end||""} min={filters.start||"1700-01-01"} max="2200-12-31"/></label></div>}
-          {(["category","segment"] as const).map(key=>version?.mappings[key]&&<label key={key}>{key==="category"?"Category":"Business segment"}<input name={key} defaultValue={filters[key]||""} list={`filter-${key}`} maxLength={200}/><datalist id={`filter-${key}`}>{result?.groups[key]?.map(row=><option key={row.label} value={row.label}/>)}</datalist></label>)}
-          {!["date","category","segment"].some(key=>version?.mappings[key])&&<p className="muted">This dataset has no mapped date, category or segment columns.</p>}
-          <Button type="submit">Apply filters</Button>
-        </form>}
+        version&&<AnalysisFilters version={version} filters={filters} result={result} onApply={next=>{setFilters(next);setModal(null);}}/>}
       {feedback?.error&&<p className="error-box" role="alert">{feedback.message}</p>}
     </Dialog>}
     {feedbackNode}

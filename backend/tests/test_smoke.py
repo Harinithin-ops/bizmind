@@ -14,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 TEMP = tempfile.TemporaryDirectory()
 os.environ.update(APP_ENV="local", DATABASE_URL="sqlite:///" + (Path(TEMP.name) / "test.db").as_posix(),
                   LOCAL_STORAGE=str(Path(TEMP.name) / "private"), FRONTEND_URL="http://localhost:3000",
-                  S3_BUCKET="", REDIS_URL="", SMTP_HOST="", LLM_MODEL="")
+                  S3_BUCKET="", REDIS_URL="", SMTP_HOST="", SMTP_FROM="", SMTP_USER="", SMTP_PASSWORD="", LLM_MODEL="")
 
 from app.analytics import analyze
 from app.assistant import respond
@@ -149,7 +149,8 @@ class WorkspaceTests(unittest.TestCase):
                    "designation": "Director", "contact": "+15550101010", "password": PASSWORD}
         files = {"file": ("verification.pdf", b"%PDF-1.7\nTest verification document", "application/pdf")}
         self.ok(client.post("/api/auth/register", files=files, data={"payload": json.dumps({**payload, "domain": "https://example.com/path"})}), 422)
-        self.ok(client.post("/api/auth/register", files=files, data={"payload": json.dumps(payload)}), 201)
+        registration = self.ok(client.post("/api/auth/register", files=files, data={"payload": json.dumps(payload)}), 201)
+        self.assertIn("local outbox", registration["message"])
         self.ok(self.login(client, email), 403)
         row = next(row for row in self.ok(admin.get("/api/admin/companies")) if row["email"] == email)
         root = f"/api/admin/companies/{row['id']}"
@@ -181,6 +182,15 @@ class WorkspaceTests(unittest.TestCase):
             version = self.ok(upload, 202)[0]
             version_url = f"/api/versions/{version['id']}"
             dataset = self.ok(owner.get("/api/datasets"))[0]
+            owner_snapshot = self.ok(owner.get("/api/workspace"))
+            other_snapshot = self.ok(outsider.get("/api/workspace"))
+            self.assertEqual(owner_snapshot["datasets"][0]["id"], dataset["id"])
+            self.assertEqual(owner_snapshot["categories"][0]["name"], "Finance")
+            self.assertTrue(owner_snapshot["notifications"])
+            self.assertIn("revenue", owner_snapshot["mappings"])
+            self.assertEqual(other_snapshot["datasets"], [])
+            self.assertEqual(other_snapshot["categories"], [])
+            self.assertEqual(other_snapshot["reports"], [])
             self.assertEqual(dataset["versions"][0]["status"], "ready", dataset["versions"][0]["error"])
             self.assertEqual(dataset["versions"][0]["quality"]["missing"], 1)
             self.assertEqual(self.ok(owner.get(version_url + "/original")), csv_data())

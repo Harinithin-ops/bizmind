@@ -1,18 +1,26 @@
 const hosted = process.env.NEXT_PUBLIC_BIZMIND_HOSTED === "1";
-export const API = (process.env.NEXT_PUBLIC_API_URL || (hosted ? "" : "http://localhost:8000")).replace(/\/$/, "");
-export const workspaceApiAvailable = Boolean(API);
+const proxy = process.env.NEXT_PUBLIC_BIZMIND_API_PROXY === "1";
+const apiOrigin = proxy ? "" : process.env.NEXT_PUBLIC_API_URL || (hosted ? "" : "http://localhost:8000");
+export const workspaceApiAvailable = proxy || Boolean(apiOrigin);
+export const healthHref = proxy ? "/api/health" : apiOrigin + "/health";
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (!workspaceApiAvailable) throw new ApiError(503, "The hosted workspace API is not configured.");
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
-  const response = await fetch(API + "/api" + path, { ...options, headers, credentials: "include", cache: "no-store" });
+  let response: Response;
+  try {
+    response = await fetch(fileHref(path), { ...options, headers, credentials: "include", cache: "no-store" });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new ApiError(0, "Could not reach the workspace API. Check your connection and try again.");
+  }
   if (!response.ok) {
     const failure = await response.json().catch(() => ({}));
     const detail = failure.detail;
     const message = Array.isArray(detail)
       ? detail.map((item) => [item.loc?.at(-1), item.msg].filter(Boolean).join(" ")).join(". ")
-      : detail;
+      : typeof detail === "string" ? detail : "";
     throw new ApiError(response.status, message || "The request could not be completed.");
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
@@ -23,7 +31,7 @@ export class ApiError extends Error {
 }
 
 export const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
-export const fileHref = (path: string) => API + "/api" + path;
+export const fileHref = (path: string) => apiOrigin + "/api" + path;
 
 export type Company = { id: string; name: string; email: string; industry: string; status: string; note: string; profile: Record<string,string|number>; llm_enabled: boolean; verified?: boolean };
 export type Person = { id: string; name: string; email: string; role: string; company: Company | null };
@@ -51,6 +59,7 @@ export type Analytics = {
 };
 export type Report = {id: string; version_id: string; format: string; status: string; created_at: string; filters: Filters};
 export type Notice = {id: string; title: string; message: string; level: string; created_at: string; read: boolean};
+export type WorkspaceSnapshot = {datasets: Dataset[]; categories: Category[]; notifications: Notice[]; reports: Report[]; mappings: string[]};
 export type ChatMessage = {id: string; role: string; content: string; evidence: {computed_answer?: string; table?: Record<string,string|number|null>[]; currency?: string; currency_columns?: string[]}};
 export type Relation = { id?: string; left_id: string; right_id: string; left_column: string; right_column: string; left_name?: string; right_name?: string };
 export type Relations = {confirmed: Relation[]; suggestions: Relation[]};
