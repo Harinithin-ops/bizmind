@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timezone
 from io import BytesIO
+from threading import Lock
 from uuid import UUID
 
 import pandas as pd
@@ -16,9 +17,15 @@ from .reports import generate
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
+inline_lock = Lock()
 celery = Celery("bizmind", broker=settings.redis_url or "memory://")
 celery.conf.update(task_serializer="json", accept_content=["json"], task_ignore_result=True,
                    task_acks_late=True, task_reject_on_worker_lost=True, worker_prefetch_multiplier=1)
+
+
+def run_inline(task, id):
+    with inline_lock:
+        task.run(id)
 
 
 def result_for(db, version, filters):

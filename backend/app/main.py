@@ -1,4 +1,5 @@
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from threading import Lock
 from time import monotonic
 
@@ -11,12 +12,22 @@ from sqlalchemy import text
 from starlette.concurrency import run_in_threadpool
 
 from .accounts import router as accounts
+from .auth import bootstrap_admin
 from .config import get_settings
 from .db import engine
 from .workspace import router as workspace
 
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    await run_in_threadpool(bootstrap_admin)
+    yield
+
+
 app = FastAPI(title="BizMind AI", version="1.0.0",
+              lifespan=lifespan,
               docs_url=None if settings.production else "/docs",
               openapi_url=None if settings.production else "/openapi.json")
 app.include_router(accounts, prefix="/api")

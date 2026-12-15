@@ -14,7 +14,7 @@ from .db import (Category, ChatMessage, Dataset, Notification, NotificationRead,
                  Report, Version, get_db)
 from .http import commit, download, file_data
 from .ingestion import ALIASES, DataIssue, normalized
-from .jobs import process_report, process_version, result_for
+from .jobs import process_report, process_version, result_for, run_inline
 from .schemas import CategoryPayload, ChatPayload, DatasetPatch, Filters, MappingPayload, RelationshipPayload, ReportPayload
 
 router = APIRouter()
@@ -59,6 +59,9 @@ def dataset_info(row, versions):
 
 
 def dispatch(task, id, background, db, row):
+    if get_settings().inline_jobs:
+        background.add_task(run_inline, task, str(id))
+        return
     if not get_settings().redis_url:
         background.add_task(task.run, str(id))
         return

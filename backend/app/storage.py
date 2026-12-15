@@ -2,13 +2,16 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 import boto3
+from botocore.config import Config
 
 from .config import get_settings
 
 
 @lru_cache
 def client():
-    return boto3.client("s3", endpoint_url=get_settings().s3_endpoint_url or None)
+    settings = get_settings()
+    config = Config(s3={"addressing_style": "path"}) if settings.s3_path_style else None
+    return boto3.client("s3", endpoint_url=settings.s3_endpoint_url or None, config=config)
 
 
 def local_path(key: str):

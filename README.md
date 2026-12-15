@@ -53,6 +53,18 @@ Local mode defaults to SQLite, an on-disk private object store and in-process jo
 
 ## Deploy without containers
 
+### Free presentation deployment
+
+Use the Render Blueprint at `backend/render-free.yaml` for a free API and Redis-compatible rate limiter. Select a free Supabase project for PostgreSQL and private S3-compatible storage. Use Supabase's IPv4 **session pooler** connection string for `DATABASE_URL` and enable S3 for a private bucket. Fill the AWS credential, endpoint, and region fields from that bucket's S3 configuration. [Render free limits](https://render.com/docs/free) · [Supabase S3 authentication](https://supabase.com/docs/guides/storage/s3/authentication)
+
+Set `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` in Render. The sender must be verified in Brevo. BizMind sends through Brevo's HTTPS API, which works with hosts that block SMTP. Free mailbox senders can appear under Brevo's shared domain. [Brevo free email limits](https://help.brevo.com/hc/en-us/articles/208580669-FAQs-What-are-the-limits-of-the-Free-plan) · [Verify a Brevo sender](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email)
+
+Set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in Render for the first platform administrator. Startup runs migrations and creates that administrator only when no platform administrator exists. Remove both bootstrap settings from the service after verifying the administrator can sign in. Set `FRONTEND_URL` to the live Vercel origin and `BIZMIND_API_ORIGIN` on Vercel to the new API origin.
+
+The free web service can sleep when idle. Dataset processing and report generation run one at a time in the web service. A restart can interrupt an in-progress job, so this configuration is intended for a presentation. Use the separate worker setup for continuous processing.
+
+### Separate worker deployment
+
 1. Push the project to a Git repository accessible to your Vercel and backend hosting accounts. Use HTTPS for the frontend and backend.
 2. In Render, create a shared environment group named `bizmind-production`. Set `FRONTEND_URL` to the exact app origin. Configure a private S3-compatible bucket with public access blocked, the bucket credentials and region, and a STARTTLS SMTP service. Set optional LLM values only if desired. Keep these settings in the hosting environment.
 3. Create the Render Blueprint with path `backend/render.yaml`. It configures a native Python API, Celery worker, private managed PostgreSQL and a Redis-compatible queue. Verify resource sizes, pricing, and service region in the Blueprint plan before deploying. The API runs migrations before startup. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code) · [Render Blueprint fields](https://render.com/docs/blueprint-spec)

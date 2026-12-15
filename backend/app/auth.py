@@ -7,6 +7,7 @@ from datetime import timedelta
 from email.message import EmailMessage
 from urllib.parse import urlencode
 
+import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import storage
 from .config import get_settings
-from .db import Audit, Company, Member, Token, User, get_db, utcnow
+from .db import Audit, Company, Member, SessionLocal, Token, User, get_db, utcnow
 
 settings = get_settings()
 PASSWORDS = PasswordHasher()
@@ -30,9 +31,26 @@ LOCAL_OUTBOX_NOTICE = (
 
 
 def delivery_message(email_message, local_prefix=""):
-    if settings.smtp_host:
+    if settings.email_provider != "outbox":
         return email_message
     return f"{local_prefix}{LOCAL_OUTBOX_NOTICE}"
+
+
+def bootstrap_admin():
+    if not settings.bootstrap_admin_email:
+        return
+    email = settings.bootstrap_admin_email.lower()
+    with SessionLocal() as db:
+        if db.scalar(select(User.id).where(User.platform_admin.is_(True)).limit(1)):
+            return
+        if db.scalar(select(User.id).where(User.email == email)):
+            raise RuntimeError("The bootstrap email already belongs to an existing account.")
+        user = User(email=email, name="Platform Administrator", verified=True, platform_admin=True,
+                    password_hash=PASSWORDS.hash(settings.bootstrap_admin_password.get_secret_value()))
+        db.add(user)
+        db.flush()
+        db.add(Audit(actor_id=user.id, action="auth.platform_admin_bootstrapped", details={}))
+        db.commit()
 
 
 def digest(value):
@@ -59,14 +77,25 @@ def token_user(db, secret, purpose, consume=False):
 def email_link(address, action, key):
     titles = {"verify": "Verify your BizMind email", "reset": "Reset your BizMind password", "invite": "Join your BizMind workspace"}
     link = settings.frontend_url + "/#" + urlencode({"action": action, "token": key})
-    if not settings.smtp_host:
+    if settings.email_provider == "outbox":
         storage.put(f"outbox/{secrets.token_hex(16)}.txt", f"To: {address}\n{titles[action]}\n\n{link}\n".encode())
+        return
+    content = f"Open the following link to continue with BizMind AI:\n\n{link}\n\nIf you did not request this, you can ignore this email."
+    if settings.email_provider == "brevo":
+        response = httpx.post(
+            "https://api.brevo.com/v3/smtp/email",
+            headers={"api-key": settings.brevo_api_key.get_secret_value()},
+            json={"sender": {"name": "BizMind", "email": settings.brevo_sender_email},
+                  "to": [{"email": address}], "subject": titles[action], "textContent": content},
+            timeout=10,
+        )
+        response.raise_for_status()
         return
     message = EmailMessage()
     message["From"] = settings.smtp_from
     message["To"] = address
     message["Subject"] = titles[action]
-    message.set_content(f"Open the following link to continue with BizMind AI:\n\n{link}\n\nIf you did not request this, you can ignore this email.")
+    message.set_content(content)
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
         smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_user:

@@ -3,10 +3,12 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from alembic import command
 from alembic.config import Config
+import httpx
 from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
@@ -14,17 +16,34 @@ from openpyxl import Workbook, load_workbook
 TEMP = tempfile.TemporaryDirectory()
 os.environ.update(APP_ENV="local", DATABASE_URL="sqlite:///" + (Path(TEMP.name) / "test.db").as_posix(),
                   LOCAL_STORAGE=str(Path(TEMP.name) / "private"), FRONTEND_URL="http://localhost:3000",
-                  S3_BUCKET="", REDIS_URL="", SMTP_HOST="", SMTP_FROM="", SMTP_USER="", SMTP_PASSWORD="", LLM_MODEL="")
+                  S3_BUCKET="", REDIS_URL="", SMTP_HOST="", SMTP_FROM="", SMTP_USER="", SMTP_PASSWORD="", LLM_MODEL="",
+                  BREVO_API_KEY="", BREVO_SENDER_EMAIL="", BOOTSTRAP_ADMIN_EMAIL="", BOOTSTRAP_ADMIN_PASSWORD="")
 
+from app import auth
 from app.analytics import analyze
 from app.assistant import respond
 from app.auth import PASSWORDS
+from app.config import Settings
 from app.db import SessionLocal, User, engine
 from app.ingestion import DataIssue, clean
 from app.main import app
 
 ORIGIN = {"Origin": "http://localhost:3000"}
 PASSWORD = "a-long-test-password"
+
+
+class EmailTests(unittest.TestCase):
+    def test_brevo_sends_the_same_verification_link_over_https(self):
+        provider = Settings(_env_file=None, brevo_api_key="test-api-key", brevo_sender_email="sender@example.com",
+                            frontend_url="https://app.example.com")
+        outbound = httpx.Response(201, request=httpx.Request("POST", "https://api.brevo.com/v3/smtp/email"))
+        with patch.object(auth, "settings", provider), patch.object(auth.httpx, "post", return_value=outbound) as send:
+            auth.email_link("recipient@example.com", "verify", "verification-test-token")
+        self.assertEqual(send.call_args.args[0], "https://api.brevo.com/v3/smtp/email")
+        payload = send.call_args.kwargs["json"]
+        self.assertEqual(payload["to"], [{"email": "recipient@example.com"}])
+        self.assertEqual(payload["sender"]["email"], "sender@example.com")
+        self.assertIn("https://app.example.com/#action=verify&token=verification-test-token", payload["textContent"])
 
 
 def csv_data():
